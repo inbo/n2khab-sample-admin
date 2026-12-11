@@ -1,0 +1,20 @@
+..generic:
+  git2rdata: 0.5.2
+  optimize: yes
+  NA string: NA
+  sorting: point_code
+  hash: 221156e12756f589e0161d2fed9958463df16a2a
+  data_hash: 7f896ebcd4941ffa11ffd8e729a63f0f2dfcc3f8
+point_code:
+  class: character
+is_centroid:
+  class: logical
+grts_ranking:
+  class: numeric
+  digits: 20
+x:
+  class: numeric
+  digits: 20
+'y':
+  class: numeric
+  digits: 20

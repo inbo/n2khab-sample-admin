@@ -1,0 +1,29 @@
+..generic:
+  git2rdata: 0.5.2
+  optimize: yes
+  NA string: NA
+  sorting:
+  - assessment_date
+  - point_code
+  - type
+  hash: 2d50f47ab0110cc01059e382ba052f5edd72bd56
+  data_hash: cbc10c71f7c41992ff583a28f475670c1ccf0d65
+assessment_date:
+  class: Date
+  origin: '1970-01-01'
+point_code:
+  class: character
+type:
+  class: character
+is_present:
+  class: logical
+no_habitat:
+  class: logical
+assessment_source:
+  class: character
+inaccessible:
+  class: character
+not_measurable:
+  class: character
+change_location:
+  class: logical
