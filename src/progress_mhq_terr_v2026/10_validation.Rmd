@@ -5,9 +5,6 @@ We want to track the progress of monitoring cycle 2 of MHQ for the terrestrial h
 To do this we compare (1) the original sample for MHQ cycle 2 (`mhq_terr_sample_c2`) with
 (2) the standardized tables of the assessments `mhq_terr_assessments` and measurements `mhq_terr_measurements`.
 
-
-
-
 ```{r}
 
 path <- fileman_up("n2khab-sample-admin")
@@ -71,6 +68,7 @@ See table below.
 
 ```{r}
 mhq_terr_moncycle %>%
+    filter(str_sub(main_type, 1, 1) != "9") %>%
     mutate(year_end = ifelse(is.na(year_end), year_start + 6 - 1, year_end)) %>%
     datatable(rownames = FALSE,
               filter = "top")
@@ -343,7 +341,7 @@ assessments_validation %>%
 
 ### Relocations
 
-In case of a relocation we check if a valid relocation point is selected and if the relative ranking of the relocation point recorded by the field worker (`rank_rel_field`) is correct.
+In case of a relocation we check if a valid relocation point is selected based on the list of all potential relocation points `mhq_terr_relocations_c2`.
 
 ```{r}
 relocation_check <- assessments_validation %>%
@@ -490,6 +488,22 @@ progress_subtype %>%
     arrange(type, sac) %>%
     mutate(n_measured_total = n_measured_valid + n_measured_not_valid) %>%
     select(subtype = type, sac, progress, n_samplesize, n_assessed, n_measured_total, n_measured_valid) %>%
+    datatable(rownames = FALSE, filter = "top") %>%
+    formatPercentage('progress')
+```
+# To do
+
+In the table below we summarise:
+
+-   the number of sampling units with valid measurements that are needed to complete monitoring cycle 2 (n_to_do)
+-   the number of available sampling units that have not been assessed yet (n_avaialable)
+-   the number of extra sampling units that are needed to replace sampling units that could not be measured (extra_needed)
+
+```{r}
+progress_main_type %>%
+    arrange(main_type, sac) %>%
+    mutate(n_to_do = pmax(0, n_samplesize - n_measured_valid)) %>%
+    select(main_type, sac, progress, n_to_do, n_available, extra_needed) %>%
     datatable(rownames = FALSE, filter = "top") %>%
     formatPercentage('progress')
 ```
