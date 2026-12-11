@@ -1,0 +1,496 @@
+# Data and preprocessing
+
+We want to track the progress of monitoring cycle 2 of MHQ for the terrestrial habitat types.
+
+To do this we compare (1) the original sample for MHQ cycle 2 (`mhq_terr_sample_c2`) with
+(2) the standardized tables of the assessments `mhq_terr_assessments` and measurements `mhq_terr_measurements`.
+
+
+
+
+```{r}
+
+path <- fileman_up("n2khab-sample-admin")
+
+mhq_terr_assessments <- read_vc("mhq_terr_assessments", 
+                                root = file.path(path, "data/mhq_terr/v2026")) %>%
+    mutate(type = ifelse(point_code == "1797937_1", "2170", type), #nog aanpassen in bron
+           type = ifelse(point_code == "116849_1", "2130_hd", type))
+
+mhq_terr_refpoints <- read_vc("mhq_terr_refpoints", 
+                              root = file.path(path, "data/mhq_terr/v2026")) 
+    
+mhq_terr_measurements <- read_vc("mhq_terr_measurements", 
+                                 root = file.path(path, "data/mhq_terr/v2026"))
+
+check <- mhq_terr_measurements %>%
+    anti_join(mhq_terr_assessments, by = "point_code")
+```
+
+```{r, message = FALSE}
+path <- fileman_up("n2khab-mhq-design")
+
+mhq_terr_sample <- read_vc("mhq_terr_sample_c2",
+                           file.path(path, "design-tables/mhq_terr/c2_v2")) %>%
+    mutate(main_type = as.character(main_type),
+           date_assessment_c1 = as.Date(date_assessment_c1),
+           mon_cycle = 2) %>%
+    mutate(x = ifelse(point_code %in% c("143150_1", "212446_1") & type == 4010, x - 0.01, x), #twee habitats op deze punt, coördinaten verschillen met 1 cm
+           y = ifelse(point_code %in% c("143150_1", "212446_1") & type == 4010, y + 0.01, y))
+
+mhq_terr_relocations <- read_vc("mhq_terr_relocations_c2",
+                           file.path(path, "design-tables/mhq_terr/c2_v1"))
+
+mhq_terr_moncycle <- read_csv2(file.path(path, "overzicht_mhq/data/mhq_terr_moncycle.csv"),
+                               col_types =  "ciii")
+
+mhq_terr_samplesize <- read_vc("mhq_terr_samplesize_c2",
+                           file.path(path, "design-tables/mhq_terr/c2_v1")) 
+
+# (mhq_terr_sample %>%
+#     select(point_code, type, x, y) %>%
+#     filter(point_code == "212446_1"))$x %>%
+#     sprintf(num, fmt = '%#.4f')
+```
+
+```{r}
+path <- file.path(fileman_up("n2khab-mhq-data"), "processed/fieldmap_mhq")
+
+assessments_admin_anb <- read_vc(root = path, file = "assessments") 
+
+remarks_anb <- assessments_admin_anb %>%
+    select(plot_id, assessment_date = date_assessment, remark)
+```
+
+## Select assessments for monitoring cycle 2
+
+The assessments table also contains assessment for monitoring cycle 1. 
+We can identify the assessments for monitoring cycle 2, based on the start year of monitoring cycle 2.
+The start year is different per type, and is documented in the table `mhq_terr_moncycle.csv`.
+See table below.
+
+```{r}
+mhq_terr_moncycle %>%
+    mutate(year_end = ifelse(is.na(year_end), year_start + 6 - 1, year_end)) %>%
+    datatable(rownames = FALSE,
+              filter = "top")
+```
+
+```{r, out.width="100%", out.height= "400px"}
+
+mhq_status_c2 <- mhq_status(mhq_terr_refpoints,
+                       mhq_terr_assessments,
+                       mhq_terr_measurements,
+                       mhq_terr_moncycle,
+                       mhq_terr_sample,
+                       select_mon_cycle = 2,
+                       include_not_assessed = TRUE,
+                       remarks = remarks_anb)
+
+# when multiple target types and relocation: at the relocated point only the observed type is the target type
+mhq_status_c2_correct <- mhq_status_c2 %>%
+    filter(!is.na(point_code_from)) %>%
+    filter(str_detect(string = type_target_all, pattern = ";")) %>%
+    mutate(type_target_all = ifelse(str_detect(string = type_target_all, pattern = type_observed), type_observed, type_target_all))
+
+check1 <- nrow(mhq_status_c2)
+
+mhq_status_c2 <- mhq_status_c2 %>%
+    anti_join(mhq_status_c2_correct, by = c("point_code", "assessment_date")) %>%
+    bind_rows(mhq_status_c2_correct)
+
+mhq_status_c2 <- mhq_status_c2 %>%
+    separate_longer_delim(type_target_all, delim = "; ") %>%
+    rename(type_target = type_target_all)
+
+check <- mhq_terr_sample %>%
+    anti_join(mhq_status_c2, by = "point_code")
+```
+## Check sampling units that are assessed twice
+
+Some sampling units are assessed twice. 
+See the table below.
+We keep the most recent assessment, except for `55058_1`, where we keep the assessment with `type_observed` == `type_target`.
+
+```{r}
+
+check_double_assessment <- mhq_status_c2 %>%
+    group_by(point_code) %>%
+    filter(n_distinct(assessment_date) > 1) %>%
+    ungroup()
+
+check_double_assessment <- check_double_assessment %>%
+    group_by(point_code) %>%
+    mutate(keep = assessment_date == max(assessment_date)) %>%
+    ungroup() %>%
+    mutate(keep = ifelse(point_code == "55058_1",
+                         type_target == type_observed,
+                         keep))
+
+check_double_assessment %>%
+    arrange(point_code) %>%
+    select(point_code, assessment_date, type_target, type_observed, status, keep) %>%
+    datatable(rownames = FALSE,
+              filter = "top")
+
+```
+
+# Status of sampling units in monitoring cycle 2
+
+Below we give an overview of the status of all sampling units.
+
+When you click on a point, you get a pop-up with:
+
+-   point code
+-   assessment date
+-   target type
+-   observed type
+
+In case sampling units were relocated:
+
+-   the original (not measured) location is illustrated by a dot with a white outline
+-   the relocated (measured) location is illustrated by a dot with a black outline
+-   all other locations have a grey outline
+
+```{r}
+
+remove_assessments <- check_double_assessment %>%
+    filter(!keep)
+
+mhq_status_c2 <- mhq_status_c2 %>%
+    anti_join(remove_assessments, by = c("point_code", "assessment_date"))
+
+mhq_status_c2_sf <- mhq_status_c2 %>%
+    mutate(color_stroke = ifelse(!is.na(point_code_from), "black", 
+                                 ifelse(!is.na(point_code_to), "white", "grey"))) %>%
+    mutate(assessed = ifelse(status == "Not assessed", "no", "yes"),
+           main_type_observed = ifelse(type_observed %in% c("gdh", "gh", "unknown"), 
+                                       type_observed,
+                                       str_sub(type_observed, 1, 4)),
+           main_type_observed = factor(main_type_observed),
+           main_type_target = str_sub(type_target, 1, 4),
+           main_type_target = factor(main_type_target)) %>%
+    select(point_code, type_target, assessment_date, type_observed, status, color_stroke, assessed, main_type_observed, main_type_target, x, y) %>%
+    st_as_sf(coords = c("x", "y"), crs = 31370) %>%
+    st_transform(crs = 4326)
+
+pal <- colorFactor(
+  palette = c("green", "blue", "grey", "black", "pink", "magenta", "red"),
+  domain = mhq_status_c2_sf$status
+)
+
+sd <- SharedData$new(mhq_status_c2_sf)
+
+bscols(widths = c(3, 9),
+       list(filter_select("status", "Status sampling unit", sd, ~status),
+            filter_checkbox("not_assessed", "Only assessed sampling units", sd, ~assessed),
+            filter_select("main_type_target", "Target habitat type", sd, ~main_type_target)),
+       plot_ly(sd, y = ~status) %>%
+           add_histogram())
+bscols(widths = c(11),   
+sd %>%
+       leaflet() %>%
+       addProviderTiles(providers$OpenStreetMap.DE) %>%
+       addCircleMarkers(fillColor = ~pal(status),
+                         fillOpacity = 0.8, 
+                         opacity = 1,
+                         color = ~color_stroke,
+                         weight = 2,
+                         popup = ~str_c(sep = "<br/>",
+                                        point_code,
+                                        if_else(is.na(assessment_date), "", as.character(assessment_date)),
+                                        str_c("type_target = ", type_target),
+                                        str_c("type_observed = ", ifelse(is.na(type_observed), "not assessed", type_observed))), 
+                         ) %>%
+        addLegend(pal = pal, values = ~status, opacity = 0.9))
+    
+datatable(sd, 
+      rownames = FALSE,
+      filter = "top",
+      options = list(
+          columnDefs = list(list(visible = FALSE, targets = c(5, 6, 7, 8, 9)))
+      ))
+```
+
+# Validation
+
+We check if the field protocol is followed.
+
+The MHQ field protocol has following rules:
+
++ when a sampling unit is being reassessed (i.e. it was measured in cycle 1):
+    + always do a measurement even if the observed type is different than the target type, unless the land cover has clearly changed
+    + do not relocate sampling unit 
++ when a new sampling unit is assessed (i.e. it was not measured in cycle 1): 
+    + when a sampling unit was selected for the main type: the observed main type should match with target main type, if not relocate sampling unit within habitat polygon by selecting the lowest ranked relocation point that contains the target main type.
+    + when a sampling unit was selected specificly for for subtype: the observed subtype should match the target subtype, if not relocate sampling unit within habitat polygon by selecting the lowest ranked relocation point that contains the target subtype.
+
+```{r}
+
+assessments_validation <- mhq_status_c2 %>%
+    mhq_validation(relocations_ranking = mhq_terr_relocations,
+                   refpoints = mhq_terr_refpoints,
+                   mhq_terr_sample = mhq_terr_sample) %>%
+    mutate(valid_measurement = ifelse(status != "Measured", NA,
+                                      ifelse(change_location, type_match & valid_relocation,
+                                             type_match | valid_ranking | is.na(valid_ranking))))
+```
+
+## Reassessed sampling units
+
+When sampling are being reassessed, we expect to observe the same type as observed in cycle 1.
+However we also do a lsvi-measurement when the observed type does not match the target type.
+The idea is to keep these sampling units in the sample frame as the change in habitat type might be caused by a temporal disturbance (for example drought), which causes that certain key species are absent.
+Only when the land cover or land use clearly changed, the sampling unit will not be measured.
+This should be interpreted by a habitat expert. 
+
+```{r}
+reassessment_check <- assessments_validation %>%
+    filter(reassessment) %>%
+    select(point_code, oversampling_subtype, assessment_date, status, measured, type_target, type_observed, type_match, remark, valid_ranking)
+```
+
+The following figure gives an overview of the reassessed sampling units.
+
+```{r}
+reassessment_check %>%
+    ggplot(aes(x = type_match, fill = status)) +
+    geom_bar() +
+    # geom_text(
+    #     stat = "count",
+    #     aes(label = after_stat(count)),
+    #     position = position_stack(vjust = 0.5),
+    #     color = "black",
+    #     size = 5
+    #     ) +
+    labs(y = "Number of sampling units", x = "Observed type = Target type")
+    
+```
+
+Below an overview of all assessments where no measurement is performed.
+We expect a measurement for the sampling units that are accessible and measurable, except when land cover has clearly changed.
+To be checked by habitat expert.
+
+```{r}
+reassessment_check %>%
+    filter(status == "Not measured") %>%
+    select(point_code, assessment_date, status, type_target, type_observed, remark) %>%
+    datatable(rownames = FALSE,
+              filter = "top")
+    
+```
+Below an overview of all assessments where a measurement is performed even tough the observed type is different than the target type.
+In various cases, based on the grts-ranking, we get a valid sampling unit for the sample of the observed type. 
+Do we keep the other sampling units?.
+To be checked by habitat expert.
+
+```{r}
+reassessment_check %>%
+    filter(measured) %>%
+    filter(!type_match) %>%
+    select(point_code, oversampling_subtype, assessment_date, type_target, type_observed, remark, valid_ranking) %>%
+    datatable(rownames = FALSE,
+              filter = "top")
+    
+```
+The figure below shows the changes in habitat type that were observed between cycle 1 and cycle 2.
+
+```{r, fig.width = 9, fig.height=5}
+reassessment_check %>%
+    filter(!type_match) %>%
+    group_by(type_target, type_observed, measured) %>%
+    summarise(n_plots = n_distinct(point_code)) %>%
+    ungroup() %>%
+    ggplot(aes(x = type_target, y = type_observed, fill = n_plots, label = n_plots)) +
+    geom_tile(alpha = 1) +
+    geom_text(size = 5, colour = "white") +
+    labs(x = "Habitat type cycle 1", y = "Habitat type cycle 2") +
+    theme(axis.text.x = element_text(angle = 45)) +
+    facet_wrap(~ifelse(measured, "Measured", "Not measured"))
+    
+```
+
+## New sampling units
+
+### Observed type
+
+For following measurements the observed type does not correspond with the target type.
+We would expect a relocation of the sampling unit, unless none of the relocation points contain the target type.
+Base on the remark, this seems to be the case for `255454_1`.
+The other records have to be checked.
+
+```{r}
+assessments_validation %>%
+    filter(measured) %>% 
+    filter(!reassessment) %>% 
+    filter(!type_match) %>%
+    select(point_code, oversampling_subtype, assessment_date, type_target, type_observed, change_location, remark) %>%
+    datatable(rownames = FALSE)
+```
+
+Let's check if the sampling unit is valid based on `grts_ranking_draw`.
+This is the case when `grts_ranking_draw` is smaller than the maximum `grts_ranking_draw`in the sample for the observed type.
+In other words, this sampling unit will be selected if the unit is added to the sample frame of the observed type.
+
+```{r}
+assessments_validation %>%
+    filter(measured) %>% 
+    filter(!reassessment) %>% 
+    filter(!type_match) %>%
+    select(point_code, type_target, type_observed, change_location, grts_ranking_draw, max_ranking, valid_ranking) %>%
+    datatable(rownames = FALSE, filter = "top")
+```
+
+### Relocations
+
+In case of a relocation we check if a valid relocation point is selected and if the relative ranking of the relocation point recorded by the field worker (`rank_rel_field`) is correct.
+
+```{r}
+relocation_check <- assessments_validation %>%
+    filter(change_location) %>%
+    filter(measured)
+```
+
+In the table below we show all relocations.
+
+```{r}
+relocation_check %>%
+    select(point_code, point_code_from, assessment_date, type_target, type_observed, distance = distance_relocation, rank_rel) %>%
+    datatable(rownames = FALSE,
+              filter = "top")
+```
+
+```{r}
+relocation_not_valid <- relocation_check %>%
+    filter(is.na(rank_rel))
+```
+
+`r if (nrow(relocation_not_valid) == 0) {"For all relocations valid relocation points are selected!"} else {"For following relocations, none of the relocation points is selected"}`
+
+```{r, eval = nrow(relocation_not_valid) > 0}
+
+relocation_not_valid %>%
+    select(point_code, point_code_from, assessment_date, type_observed, distance = distance_relocation, rank_rel) %>%
+    datatable(rownames = FALSE,
+              filter = "top")
+    
+```
+
+We also check if the lowest ranked relocation point that contains the target main type was selected.
+The figure below shows the distance of the relocation and the relative ranking of the relocation point.
+
+We (very conservatively) assume that when the relocation distance < 50 m and the relative ranking of the selected relocation point >= 10,
+the ranking of the relocation point is not followed.
+
+```{r}
+relocation_check %>%
+    ggplot(aes(x = distance_relocation, y = rank_rel, colour = relocation_prob)) +
+    geom_point(size = 3, alpha = 0.4) +
+    labs(colour = "Relocation point with \nlowest ranking selected?")
+```
+```{r}
+relocation_check %>%
+    filter(!relocation_prob) %>%
+    select(point_code, grts_ranking, point_code_from, assessment_date, type_observed, distance = distance_relocation, rank_rel) %>%
+    datatable(rownames = FALSE,
+              filter = "top")
+```
+
+# Progress per type
+
+## Main habitat types
+
+```{r}
+
+progress_main_type <- get_progress_main_type(mhq_terr_sample = mhq_terr_sample,
+                               mhq_status = mhq_status_c2,
+                               mhq_terr_samplesize = mhq_terr_samplesize,
+                               relocations_ranking = mhq_terr_relocations,
+                               refpoints = mhq_terr_refpoints) %>%
+    mutate(progress = round(n_measured_valid / n_samplesize, 2))
+
+```
+
+The figure below gives an overview of the progress per main habitat type inside and outside sac.
+The main habitat types are ordered from to highest to the lowes progress (within sac). 
+We exclude the extra sampling units selected for the (rarer) subtypes.
+
+The figure shows:
+
+-   the sample size (n_samplesize)
+-   the total number of assessed sampling units (n_assessed) per target habitat type
+-   the total number of measured sampling units (n_measured) per observed habitat type
+-   the total number of valid measured sampling units (n_measured_valid) per observed habitat type
+
+```{r}
+order_type <- (progress_main_type %>%
+                   filter(sac == 1) %>%
+                   arrange(progress))$main_type
+
+progress_main_type_fig <- progress_main_type %>%
+    mutate(n_measured_total = n_measured_valid + n_measured_not_valid,
+           sac = ifelse(sac == 1, "inside sac", "outside sac"),
+           main_type = factor(main_type, levels = order_type)) %>%
+    select(main_type, sac, progress, n_samplesize, n_assessed, n_measured_total, n_measured_valid) %>%
+    pivot_longer(cols = starts_with("n_"), names_to = "status", values_to = "n_su")
+
+progress_main_type_fig %>%
+    ggplot(aes(x = n_su, y = main_type, shape = status, colour = status)) +
+    geom_point(alpha = 0.5, size = 4) +
+    facet_wrap(~sac, scales = "free")
+```
+The numbers can be found in the table below.
+
+```{r}
+progress_main_type %>%
+    arrange(main_type, sac) %>%
+    mutate(n_measured_total = n_measured_valid + n_measured_not_valid) %>%
+    select(main_type, sac, progress, n_samplesize, n_assessed, n_measured_total, n_measured_valid) %>%
+    datatable(rownames = FALSE, filter = "top") %>%
+    formatPercentage('progress')
+```
+
+## Habitat subtypes
+
+Here we show the same for the subtypes.
+
+```{r}
+
+progress_subtype <- get_progress_subtype(mhq_terr_sample = mhq_terr_sample,
+                               mhq_status = mhq_status_c2,
+                               mhq_terr_samplesize = mhq_terr_samplesize,
+                               relocations_ranking = mhq_terr_relocations,
+                               refpoints = mhq_terr_refpoints) %>%
+    mutate(progress = round(n_measured_valid / n_samplesize, 2))
+
+```
+
+
+```{r}
+order_type <- (progress_subtype %>%
+                   filter(sac == 1) %>%
+                   arrange(progress))$type
+
+progress_subtype_fig <- progress_subtype %>%
+    mutate(n_measured_total = n_measured_valid + n_measured_not_valid,
+           sac = ifelse(sac == 1, "inside sac", "outside sac"),
+           subtype = factor(type, levels = order_type)) %>%
+    select(subtype, sac, progress, n_samplesize, n_assessed, n_measured_total, n_measured_valid) %>%
+    pivot_longer(cols = starts_with("n_"), names_to = "status", values_to = "n_su")
+
+progress_subtype_fig %>%
+    filter(subtype != "1330_da") %>%
+    ggplot(aes(x = n_su, y = subtype, shape = status, colour = status)) +
+    geom_point(alpha = 0.5, size = 4) +
+    facet_wrap(~sac, scales = "free")
+```
+```{r}
+progress_subtype %>%
+    filter(type != "1330_da") %>%
+    arrange(type, sac) %>%
+    mutate(n_measured_total = n_measured_valid + n_measured_not_valid) %>%
+    select(subtype = type, sac, progress, n_samplesize, n_assessed, n_measured_total, n_measured_valid) %>%
+    datatable(rownames = FALSE, filter = "top") %>%
+    formatPercentage('progress')
+```
+

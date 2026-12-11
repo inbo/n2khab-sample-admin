@@ -1,0 +1,52 @@
+---
+title: "Progress mhq terrestrial habitats"
+subtitle: "Monitoring cycle 2 for open habitat types"
+date: "10-12-2026"
+author: Toon Westra
+site: bookdown::bookdown_site
+output:
+  bookdown::html_document2:
+    code_folding: hide
+    self_contained: false
+    number_sections: yes
+    fig_caption: yes
+    toc: TRUE
+    toc_float:
+      collapsed: FALSE
+      smooth_scroll: FALSE
+---
+
+```{r setup, include=FALSE}
+
+library(sf)
+library(tidyverse)
+library(stringr)
+library(knitr)
+library(n2khab)
+library(git2rdata)
+library(kableExtra)
+library(RODBC)
+library(odbc)
+library(DBI)
+library(googlesheets4)
+library(lubridate)
+library(leaflet)
+library(crosstalk)
+library(DT)
+library(units)
+library(INBOtheme)
+library(terra)
+library(plotly)
+
+conflicted::conflicts_prefer(dplyr::filter)
+conflicted::conflicts_prefer(plotly::layout)
+
+opts_chunk$set(
+  warning = FALSE,
+  message = FALSE,
+  cache = FALSE,
+  echo = TRUE,
+  dpi = 300
+)
+
+```

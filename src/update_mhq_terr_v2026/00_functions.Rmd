@@ -1,0 +1,291 @@
+
+```{r}
+distance_from_centroidgrid <- function(min_x, min_y, measured_x, measured_y, resolution = 32) {
+    
+    difference_x <- (measured_x - min_x) %% resolution
+    shortest_distance_x <- min(difference_x, resolution - difference_x)
+    difference_y <- (measured_y - min_y) %% resolution
+    shortest_distance_y <- min(difference_y, resolution - difference_y)
+    distance_from_grid <- sqrt( shortest_distance_x ^ 2 + shortest_distance_y ^ 2)
+    
+    return(distance_from_grid)
+}
+```
+
+```{r}
+give_xy_ranking <- function(ranking, grts_master = grts_master) {
+    
+    point <- ifel(grts_master %in% ranking, grts_master, NA) %>%
+          as.points(values = TRUE, na.rm = TRUE) %>%
+          st_as_sf()
+    
+    result <- st_coordinates(point)
+    
+    return(result)
+}
+
+calc_distance_to_origin <- function(ranking, p_code, reference_points = mhq_terr_refpoints, grts = grts_master) {
+    
+    coords_origin <- give_xy_ranking(ranking = ranking, grts_master = grts)
+    
+    point <- mhq_terr_refpoints %>%
+        filter(point_code %in% p_code) %>%
+        mutate(distance_to_origin = sqrt((x - coords_origin[, "X"]) ^ 2 + (y - coords_origin[, "Y"]) ^ 2))
+    
+    return(point)
+    
+}
+
+give_ranking_xy <- function(x, y, grts_master = grts_master, crs = 31370) {
+    
+    point <- data.frame(x = x,
+                        y = y) %>%
+    st_as_sf(coords = c("x", "y"), crs = crs)
+    
+    ranking <- (terra::extract(grts_master, point))$GRTSmaster_habitats
+    
+}
+
+give_ranking_coords <- function(data, coords, grts_master = grts_master, crs = 31370) {
+    
+    points <- data %>%
+        st_as_sf(coords = coords, crs = crs, remove = FALSE)
+    
+    points <- points %>%
+        mutate(grts_ranking = (terra::extract(grts_master, points))$GRTSmaster_habitats) %>%
+        st_drop_geometry()
+    
+    return(points)
+}
+```
+
+
+```{r}
+# opgemeten coördinaten
+
+get_coordinates_inbo <- function(path = file.path(fileman_up("n2khab-mhq-data"), "processed/inboveg_mhq_terr"),
+                                 header_filename = "header_mhq_terr") {
+    header_mhq_terr <- read_vc(root = path,
+                              file = header_filename)
+    
+    coordinates_inbo <- header_mhq_terr %>%
+        filter(latitude != 500) %>%
+        filter(is.na(area) | area < 1000) %>% #exclude circle plots
+        filter(!str_detect(user_reference, "double")) %>%
+        select(survey, user_reference, recording_givid, area, assessment_date = vague_date_begin, y = latitude, x = longitude) %>% 
+        mutate(db_ref = str_to_lower(user_reference),
+               db_ref = ifelse(str_detect(str_sub(db_ref, 1, 1), "[a-z]"), str_sub(db_ref, 1, 5), db_ref), #legacy sites
+               db_ref = ifelse(nchar(db_ref) > 5 & str_detect(db_ref, "_"), 
+                               str_sub(db_ref, end = str_locate(db_ref, "_") - 1), 
+                               db_ref), #remove suffix
+               db_ref = ifelse(str_sub(user_reference, 1, 2) %in% c("BV", "IV"), user_reference, db_ref)) %>%
+        st_as_sf(coords = c("x", "y"), crs = 4326) %>%
+        st_transform(31370)
+
+    coordinates_inbo <- coordinates_inbo %>%
+        mutate(x_measured = round(st_coordinates(coordinates_inbo)[,1], 2),
+               y_measured = round(st_coordinates(coordinates_inbo)[,2], 2)) %>%
+        st_drop_geometry() %>%
+        select(db_ref, user_reference, recording_givid, assessment_date, x_measured, y_measured)
+    
+    return(coordinates_inbo)
+}
+
+get_coordinates_anb <- function(path = file.path(fileman_up("n2khab-mhq-data"), "processed/fieldmap_mhq"),
+                                header_filename = "coordinates") {
+    
+    coordinates_anb <- read_vc(root = path, file = "coordinates")
+
+    coordinates_anb <- coordinates_anb %>%
+        select(db_ref = plot_id, point_code_orig = point_code, assessment_date = date_assessment, x_measured, y_measured)
+    
+    return(coordinates_anb)
+    }
+
+```
+
+```{r}
+
+get_relocations <- function(assessments) {
+    
+    result <- assessments %>%
+        separate_wider_delim(cols = point_code, 
+                              delim = "_", names = c("point_code_base", "point_code_suffix"), cols_remove = FALSE) %>% 
+        group_by(point_code_base, assessment_date) %>%
+        mutate(relocation = any(change_location)) %>%
+        ungroup() %>%
+        filter(relocation) %>%
+        distinct(point_code_base, point_code, assessment_date, change_location, relocation) %>%
+        mutate(change_location = ifelse(change_location, "point_code_to", "point_code_from")) %>%
+        pivot_wider(names_from = change_location, values_from = point_code) %>%
+        select(assessment_date, point_code_from, point_code_to)
+    
+    return(result)
+    
+} 
+
+check_relocations <- function(data,
+                              refpoints = mhq_terr_refpoints,
+                              relocations_ranking = mhq_terr_relocations){
+    
+    # distance
+    relocations <- data %>%
+        left_join(refpoints %>%
+                      select(point_code_from = point_code, x_from = x, y_from = y),
+                  by = "point_code_from") %>%
+        left_join(refpoints %>%
+                    select(point_code, x_to = x, y_to = y),
+                  by = "point_code") %>%
+        mutate(distance_relocation = round(sqrt((x_to - x_from) ^ 2 + (y_to - y_from) ^ 2), 2)) %>%
+        select(-x_to, -y_to, -x_from, -y_from)
+    
+    #is_centroid
+    min_x <- (refpoints %>%
+                  filter(is_centroid) %>%
+                  filter(x == min(x)))$x
+
+    min_y <- (refpoints %>%
+                  filter(is_centroid) %>%
+                  filter(y == min(y)))$y
+    
+    relocations <- relocations %>%
+        mutate(difference_x = (x - min_x) %% 32,
+               shortest_distance_x = min(difference_x, 32 - difference_x),
+               difference_y = (y - min_y) %% 32,
+               shortest_distance_y = min(difference_y, 32 - difference_y),
+               distance_from_grid = round(sqrt(shortest_distance_x ^ 2 + shortest_distance_y ^ 2), 2)) %>%
+        select(-difference_x, -shortest_distance_x, -difference_y, -shortest_distance_y)
+    
+    # relative ranking in polygon
+    
+    relocations <- relocations %>%
+        left_join(relocations_ranking %>%
+                      select(point_code_from = point_code_relocation, grts_ranking, rank_rel_buffer, rank_rel_polygon),
+              by = c("point_code_from", "grts_ranking"))
+    
+    relocations <- relocations
+    
+    return(relocations)
+
+}
+
+mhq_status <- function(mhq_terr_refpoints,
+                       mhq_terr_assessments,
+                       mhq_terr_measurements,
+                       mhq_terr_moncycle,
+                       mhq_terr_sample,
+                       select_mon_cycle = 2,
+                       include_not_assessed = FALSE,
+                       remarks = NULL) {
+    
+    #to identify monitoring cycle
+    start_c2 <- mhq_terr_moncycle %>%
+        filter(mon_cycle == 2) %>%
+        select(main_type, year_start_c2 = year_start)
+    
+    #to identify relocations
+    relocations <- get_relocations(mhq_terr_assessments)
+    
+    mhq_terr_status <- mhq_terr_assessments  %>%
+        # lsvi_measurement?
+        left_join(mhq_terr_measurements %>%
+                      rename(assessment_date = measurement_date) %>%
+                      select(point_code, assessment_date, fieldwork_team, db_ref),
+                  by = c("point_code", "assessment_date")) %>%
+        # coordinates ?
+        left_join(mhq_terr_refpoints, by = "point_code") %>%
+        mutate(measured = !is.na(db_ref),
+               main_type = str_sub(type, 1, 4)) %>%
+        # monitoring_cycle ?
+        left_join(start_c2, by = "main_type") %>%
+        mutate(mon_cycle = ifelse(year(assessment_date) < year_start_c2, 1, 2)) %>%
+        filter(mon_cycle == select_mon_cycle) %>%
+        # relocated from which point code ?
+        left_join(relocations %>%
+                      rename(point_code = point_code_to),
+                  by = c("point_code", "assessment_date")) %>%
+        # relocated to which point code?
+        left_join(relocations %>%
+                      rename(point_code = point_code_from),
+                  by = c("point_code", "assessment_date")) %>%
+        # simplify type_observed
+        mutate(type_observed = ifelse(is.na(is_present), "unknown",
+                                      ifelse(no_habitat & !is.na(no_habitat), "gh",
+                                             ifelse(!is_present, "gdh", type))))
+        
+    mhq_terr_sample_wide <- mhq_terr_sample %>%
+        rename(x_orig = x, y_orig = y, mon_cycle_sample = mon_cycle) %>%
+        group_by(mon_cycle_sample, point_code, sac, grts_ranking_draw, reassessment, oversampling_subtype, x_orig, y_orig,) %>%
+        arrange(type) %>%
+        summarise(type_target_all = str_c(type, collapse = "; ")) %>%
+        ungroup()
+    
+    if (!include_not_assessed) {
+        
+        # target type, reassessment, oversampling subtype?
+        mhq_terr_status <- mhq_terr_status %>%
+            mutate(point_code_orig = ifelse(is.na(point_code_from), point_code, point_code_from)) %>%
+            left_join(mhq_terr_sample_wide %>%
+                      rename(point_code_orig = point_code),
+                  by = c("point_code_orig")
+                  )
+    } else {
+        
+        # target type, reassessment, oversampling subtype?
+        mhq_terr_status <- mhq_terr_status %>%
+            mutate(point_code_orig = ifelse(is.na(point_code_from), point_code, point_code_from)) %>%
+            right_join(mhq_terr_sample_wide %>%
+                      rename(point_code_orig = point_code),
+                  by = c("point_code_orig")
+                  ) %>%
+            # not assessed sampling units get coordinates from mhq_terr_sample
+            mutate(point_code = ifelse(is.na(point_code), point_code_orig, point_code),
+                   mon_cycle = ifelse(is.na(mon_cycle), mon_cycle_sample, mon_cycle),
+                   x = ifelse(is.na(x), x_orig, x),
+                   y = ifelse(is.na(y), y_orig, y))
+    }
+    mhq_terr_status <- mhq_terr_status %>%
+            # summarise status
+        mutate(status = ifelse(is.na(assessment_date), "Not assessed",
+                               ifelse(!is.na(inaccessible), str_c("Inaccesible: ", inaccessible),
+                                    ifelse(!is.na(not_measurable), str_c("Not measurable: ", not_measurable),
+                                        ifelse(!measured, "Not measured",
+                                               "Measured")))),
+               status = factor(status, levels = c("Measured",
+                                                  "Not measured",
+                                                  "Inaccesible: short term",
+                                                  "Inaccesible: long term",
+                                                  "Not measurable: short term",
+                                                  "Not measurable: long term",
+                                                  "Not assessed"
+                                                  ))) %>%
+        select(mon_cycle, point_code, sac, point_code_orig, point_code_from, point_code_to, grts_ranking_draw, grts_ranking, type_target_all, reassessment, oversampling_subtype, assessment_date, status, type_observed, type, is_present, no_habitat, inaccessible, not_measurable, measured, change_location, x, y)
+    
+    # remove is_present = FALSE for type_observed different than target_type
+    not_relevant <- mhq_terr_status %>%
+        group_by(point_code, assessment_date) %>%
+        filter(n() > 1) %>%
+        ungroup() %>%
+        mutate(remove = !str_detect(type, type_target_all)) %>%
+        select(point_code, assessment_date, type_target_all, type_observed, type, is_present, inaccessible, not_measurable, status, remove) %>%
+        filter(remove)
+    
+    mhq_terr_status <- mhq_terr_status %>%
+        anti_join(not_relevant, by = c("point_code", "assessment_date", "type"))
+    
+    if (!is.null(remarks)) {
+        
+        mhq_terr_status <- mhq_terr_status %>%
+            separate_wider_delim(cols = point_code,
+                                 delim = "_",
+                                 names = c("plot_id", "suffix"),
+                                 cols_remove = FALSE) %>%
+            left_join(remarks, by = c("plot_id", "assessment_date")) %>%
+            select(-plot_id, -suffix)
+        
+    }
+    
+    return(mhq_terr_status)
+
+}
+```
