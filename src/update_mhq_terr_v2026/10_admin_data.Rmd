@@ -30,25 +30,25 @@ These table are used to:
 In this document we will:
 
 + collect the administration data on new assessments and measurements in or before 2025
-+ validate the new assessments and measurements (are they according to the field protocol)
 + update the standardized tables
-+ evaluate the progress of MHQ
++ check the consistency of the standardized tables
 
 # Data sources
 
 ## MHQ terrestrial sample and relocation points for monitoring cycle 2
 
-The MHQ sample for terrestrial habitat types in monitoring cycle 2 is stored as a git2Rdata file `mhq_terr_sample_c2` in the `mhq_terr_cycle2/output` folder of the [n2khab-mhq-design](https://github.com/inbo/n2khab-mhq-design) GitHub repository.
+The MHQ sample for terrestrial habitat types in monitoring cycle 2 is stored as a git2Rdata file `mhq_terr_sample_c2` in the `design-tables/mhq_terr` folder of the [n2khab-mhq-design](https://github.com/inbo/n2khab-mhq-design) GitHub repository.
 The folder also contains the potential relocation points (`mhq_terr_relocations_c2`).
+The version of teh table is `c2_v1`.
 
 ```{r}
 path <- fileman_up("n2khab-mhq-design")
 
 mhq_terr_sample <- read_vc("mhq_terr_sample_c2",
-                           file.path(path, "mhq_terr_cycle2/output"))
+                           file.path(path, "design-tables/mhq_terr/c2_v1"))
 
 mhq_terr_relocations <- read_vc("mhq_terr_relocations_c2",
-                           file.path(path, "mhq_terr_cycle2/output"))
+                           file.path(path, "design-tables/mhq_terr/c2_v1"))
 ```
 
 ## Standardised tables of mhq refpoints, assessments and measurements
@@ -97,19 +97,16 @@ assessments_admin_inbo <- assessments_admin_inbo_orig %>%
     filter(!is.na(assessment_date)) %>%
     mutate(db_ref_orig = db_ref,
            fieldwork_team = str_to_lower(fieldwork_team),
-           assessment_date = as.Date(assessment_date, format = "%d-%m-%Y"),
+           lsvi_measurement = ifelse(point_code == "710769_1", TRUE, lsvi_measurement), #change in admin table 
+           assessment_date = as.Date(assessment_date, format = "%d/%m/%Y"),
            grts_ranking_draw = as.numeric(grts_ranking_draw),
         db_ref = ifelse(nchar(db_ref_orig) > 5 & str_detect(db_ref_orig, "_"), str_sub(db_ref_orig, end = str_locate(db_ref_orig, "_") - 1), db_ref_orig)
        ) %>%
-    filter(fieldwork_team == "inbo" | is.na(fieldwork_team)) %>%
-    mutate(type_observed = ifelse(point_code == "470546_1", "6230_ha", type_observed)) # CHANGE in admin table!
+    filter(fieldwork_team == "inbo" | is.na(fieldwork_team))
 
 check_na <- assessments_admin_inbo %>%
     filter(is.na(lsvi_measurement))
 #ok --> not measured yet
-
-assessments_admin_inbo <- assessments_admin_inbo %>%
-    filter(!is.na(lsvi_measurement))
 
 year_min_cycle2 <- assessments_admin_inbo %>%
     filter(fieldwork_team == "inbo") %>%
@@ -128,7 +125,7 @@ year_min_cycle2 <- assessments_admin_inbo %>%
 
 The [INBOVEG database](https://inboveg.inbo.be/) contain the measurement data.
 
-The MHQ data is exported from the INBOVEG database and stored as git2Rdata objects in the `processed/inboveg_mhq_terr` folder of the [n2khab-mhq-data] (https://github.com/inbo/n2khab-mhq-data) GitHub repository.
+The MHQ data is exported from the INBOVEG database and stored as git2Rdata objects in the `processed/inboveg_mhq_terr` folder of the [n2khab-mhq-data](https://github.com/inbo/n2khab-mhq-data) GitHub repository.
 The export script can be found in the same repository (`src/export_from_inboveg/query_inboveg.rmd`).
 
 We read following git2Rdata files:
@@ -155,15 +152,11 @@ visits_mhq_terr <- header_mhq_terr %>%
     select(survey, user_reference, recording_givid, area, assessment_date, y = latitude, x = longitude) %>%
     left_join(classif_mhq_terr, by = "recording_givid") %>%
     select(-classif_key) %>%
-    mutate(user_reference = ifelse(user_reference == "1474526_2", "1474526", user_reference), #Change in INBOVEG
-           user_reference = ifelse(user_reference == "1346134_2", "1346134", user_reference), #Change in INBOVEG
-           type_observed = ifelse(user_reference == "2541138" & is.na(type_observed), "7140_meso", type_observed),
-           type_cover = ifelse(user_reference == "2541138" & is.na(type_cover), 100, type_cover)) %>% #Change in INBOVEG
     mutate(db_ref = str_to_lower(user_reference),
            db_ref = str_remove(db_ref, "double_"),
            db_ref = ifelse(str_detect(str_sub(db_ref, 1, 1), "[a-z]"), str_sub(db_ref, 1, 5), db_ref),
            db_ref = ifelse(nchar(db_ref) > 5 & str_detect(db_ref, "_"), str_sub(db_ref, end = str_locate(db_ref, "_") - 1), db_ref),
-           db_ref = ifelse(str_sub(user_reference, 1, 2) == "BV", str_to_lower(user_reference), db_ref),
+           db_ref = ifelse(str_sub(user_reference, 1, 2) %in% c("BV", "IV"), str_to_lower(user_reference), db_ref),
            year = year(assessment_date)
            )
 
@@ -213,12 +206,14 @@ visits_mhq_terr_wide <- visits_mhq_terr_wide %>%
     pivot_wider(names_from = "plot_type", values_from = "cover_description") 
 
 mhq_terr_measurements <- mhq_terr_measurements %>%
-    mutate(assessment_date = measurement_date)
+    mutate(assessment_date = measurement_date) %>%
+    filter(!db_ref %in% c(36790, 1849238, 5295334)) #wrongly processed
 
 visits_mhq_terr_new <- visits_mhq_terr_wide %>%
     anti_join(mhq_terr_measurements, by = c("user_reference", "assessment_date")) %>%
     anti_join(mhq_terr_measurements, by = c("db_ref", "assessment_date")) %>%
-    filter(!is.na(square))
+    filter(!is.na(square)) %>%
+    filter(year(assessment_date) < 2026)
 
 check_unique <- visits_mhq_terr_new %>%
     group_by(assessment_date, db_ref) %>%
@@ -273,6 +268,7 @@ A new assessment of a sampling unit can be detected by selecting new combination
 
 ```{r}
 assessments_table_old <- mhq_terr_assessments %>%
+    filter(point_code != "5295334_1") %>% # wrongly processed
     mutate(grts_ranking_draw = as.numeric(str_sub(point_code, end = -3))) %>%
     left_join(mhq_terr_refpoints, by = "point_code") %>%
     mutate(year = year(assessment_date))
@@ -298,7 +294,7 @@ check_new %>%
     datatable(rownames = FALSE)
 ```
 
-Explenation:
+Explanation:
 
 + 1085366_1: selected for 2330_bu (ANB) and for 6230_hn (INBO); visited by ANB on 20-7-2017 and measured; visited by INBO on 31-7-2017 and not measured but replaced to 1085366_2; INBO assessment of 1085366_1 can be added
 
@@ -309,6 +305,8 @@ Explenation:
 + 529473_1: to be added, probably missing due to wrong point_code in admin table (529473_2) --> corrected in admin table
 
 + 379222_1: to be added, probably missing due to wrong point_code (379222) --> corrected in admin table
+
++ 5295334_1: to be added, it was wrongly processed
 
 Conclusion: all detected new assessments before 2025 can be added to the updated tables 
 
@@ -414,10 +412,10 @@ assessments_add %>%
 Explanation: 
 
 +   923346: assessment in 2025 is incorrect --> ignore
- 
-+   1474526: this assessment should be added in the admin table (for point_code 1474526_2)
 
-+   627922 and 857298: 2023 assessments are not correct --> ignore. 
++   627922 and 857298: 2023 assessments are not correct --> ignore.
+
++   710769 should be added in admin table
 
 
 #### New INBOVEG records for existing records in `mhq_terr_assessments`
@@ -452,7 +450,7 @@ Explanation:
 
 + 6986542_2, 6630337_2, 7678913_2, 6572681_2, 207406_2:
     + measurement missing in mhq_terr_measurements
-    + these are all relocations where another type is measured than the target type (invalid measurements because not according to the protocol) 
+    + these are all relocations where another type is measured than the target type (invalid measurements because not according to the protocol)
     + none of the sampling units are included in cycle 2
 
 + 4008897, 5295334, 606390:
@@ -460,6 +458,10 @@ Explanation:
     + all measurements in 2024
     + 5295334: 6510_hu observed but 6410_mo is target type
     + 606390: gh observed but 6230_hn is target type
+    + To DO: should be added!!
+    
++ 1849238, 36790:
+    + records were in the wrong INBOVEG survey
     + To DO: should be added!!
 
 ```{r}
@@ -489,8 +491,6 @@ mhq_terr_assessments <- mhq_terr_assessments %>%
     bind_rows(mhq_terr_assessments_update)
 
 ```
-
-
 
 ```{r}
 
@@ -528,7 +528,9 @@ Next we link the new assessments to the reference points of the sampling units, 
 refpoints_assessed_inbo_new <- mhq_terr_refpoints %>%
     inner_join(assessments_admin_inboveg, by = "point_code") %>%
     distinct() %>%
-    mutate(distance = round(sqrt((x_measured - x)^2 + (y_measured - y)^2), 3))
+    mutate(x_measured = ifelse(point_code == "1474526_2", x, x_measured),
+           y_measured = ifelse(point_code == "1474526_2", y, y_measured), # aanpassen in INBOVEG
+           distance = round(sqrt((x_measured - x)^2 + (y_measured - y)^2), 3))
 
 check_missing_refpoint <- assessments_admin_inboveg %>%
     anti_join(refpoints_assessed_inbo_new, by = "point_code")
@@ -618,16 +620,22 @@ We use `plot_id` in the Fieldmap database for `db_ref`
 A new assessment of a sampling unit can be detected by selecting new combinations of `assessment_date` and `plot_id` in `assessments` git2Rdata file (exported from the Fieldmap database) compared to the mhq_terr_assessments standardized table.
 
 ```{r}
+wrongly_processed_anb <- c("688094_1", "618646_1", "316646_1", "830770_1", "279146_1", "84598_1", "57398_1", "100662_1", "39762_1", "67282_1", "287094_1")
+
 #waarom deze stap?: om een link te maken met de Fieldmap db
 mhq_terr_assessments <- mhq_terr_assessments %>%
-    mutate(db_ref = str_sub(point_code, end = -3))
+    mutate(db_ref = str_sub(point_code, end = -3)) %>%
+    filter(!point_code %in% wrongly_processed_anb)
+
+mhq_terr_measurements <- mhq_terr_measurements %>%
+    filter(!point_code %in% wrongly_processed_anb)
 
 coordinates_anb <- coordinates_anb %>%
-    mutate(plot_id = as.character(plot_id))  
+    mutate(plot_id = as.character(plot_id))
 
 assessments_admin_anb_new <- assessments_admin_anb %>%
     mutate(db_ref = plot_id) %>%
-    filter(type_target_all != "91E0_sf", #assessed by MONEOSINBO
+    filter(type_target_all != "91E0_sf", #assessed by MONEOS INBO
            is.na(remark) | remark != "opname door INBO ikv verdroging") %>%
     rename(assessment_date = date_assessment) %>%
     anti_join(mhq_terr_assessments, by = c("db_ref", "assessment_date")) 
