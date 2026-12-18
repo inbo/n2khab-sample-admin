@@ -11,7 +11,7 @@
   - stratum
   - grts_address
   hash: 33a4959060e4082fe6145e21d71b148d16c5e76b
-  data_hash: 5a5620b9d52867deff8cfaa9b7ff4c77eced52ba
+  data_hash: 335515f65c158cdc96a20e8f4793c8d1a6811f1d
 scheme:
   class: factor
   labels:
